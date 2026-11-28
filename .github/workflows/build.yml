@@ -10,15 +10,15 @@ jobs:
           distribution: 'temurin'
       - name: Generate and Build Mod
         run: |
-          curl -sL https://github.com -o mod.zip || curl -sL https://github.com -o mod.zip
-          unzip -q mod.zip
-          cd fabric-example-mod-*
+          git clone --depth 1 https://github.com mod
+          cd mod
           cat << 'EOF' > src/main/java/com/example/ExampleMod.java
           package com.example;
 
           import com.mojang.brigadier.arguments.StringArgumentType;
           import net.fabricmc.api.ModInitializer;
           import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+          import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
           import net.minecraft.commands.Commands;
           import net.minecraft.commands.arguments.EntityArgument;
           import net.minecraft.core.BlockPos;
@@ -31,9 +31,58 @@ jobs:
           public class ExampleMod implements ModInitializer {
               private static final Map<UUID, Map<String, BlockPos>> playerHomes = new HashMap<>();
               private static final Map<UUID, UUID> tpaRequests = new HashMap<>();
+              private static final Map<UUID, PendingTeleport> pendingTeleports = new HashMap<>();
+
+              private static class PendingTeleport {
+                  ServerLevel level;
+                  double x, y, z;
+                  float yRot, xRot;
+                  String successMsg;
+                  int ticksLeft;
+
+                  PendingTeleport(ServerLevel level, double x, double y, double z, float yRot, float xRot, String successMsg) {
+                      this.level = level;
+                      this.x = x;
+                      this.y = y;
+                      this.z = z;
+                      this.yRot = yRot;
+                      this.xRot = xRot;
+                      this.successMsg = successMsg;
+                      this.ticksLeft = 100; // 5 ثوانٍ (20 تيك × 5)
+                  }
+              }
+
+              private static void startTeleport(ServerPlayer player, ServerLevel level, double x, double y, double z, float yRot, float xRot, String successMsg) {
+                  pendingTeleports.put(player.getUUID(), new PendingTeleport(level, x, y, z, yRot, xRot, successMsg));
+                  player.displayClientMessage(Component.literal("§aسيتم نقلك خلال 5 ثوانٍ..."), true);
+              }
 
               @Override
               public void onInitialize() {
+                  ServerTickEvents.END_SERVER_TICK.register(server -> {
+                      Iterator<Map.Entry<UUID, PendingTeleport>> it = pendingTeleports.entrySet().iterator();
+                      while (it.hasNext()) {
+                          Map.Entry<UUID, PendingTeleport> entry = it.next();
+                          ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+                          if (player == null) {
+                              it.remove();
+                              continue;
+                          }
+                          PendingTeleport tp = entry.getValue();
+                          if (tp.ticksLeft > 0 && tp.ticksLeft % 20 == 0) {
+                              int seconds = tp.ticksLeft / 20;
+                              player.displayClientMessage(Component.literal("§aالانتقال خلال: §l" + seconds + " ثوانٍ"), true);
+                          }
+                          tp.ticksLeft--;
+                          if (tp.ticksLeft <= 0) {
+                              player.teleportTo(tp.level, tp.x, tp.y, tp.z, Set.of(), tp.yRot, tp.xRot, false);
+                              player.displayClientMessage(Component.literal("§a✔ تم النقل بنجاح!"), true);
+                              player.sendSystemMessage(Component.literal(tp.successMsg));
+                              it.remove();
+                          }
+                      }
+                  });
+
                   CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
                       dispatcher.register(Commands.literal("sethome")
                           .then(Commands.argument("name", StringArgumentType.word()).executes(context -> {
@@ -54,8 +103,7 @@ jobs:
                                   return 0;
                               }
                               BlockPos pos = homes.get(homeName);
-                              player.teleportTo(player.serverLevel(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, Set.of(), player.getYRot(), player.getXRot(), false);
-                              player.sendSystemMessage(Component.literal("§aتم نقلك إلى: §e" + homeName));
+                              startTeleport(player, player.serverLevel(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, player.getYRot(), player.getXRot(), "§aتم نقلك إلى: §e" + homeName);
                               return 1;
                           })));
 
@@ -90,8 +138,7 @@ jobs:
                           int x = random.nextInt(4000) - 2000;
                           int z = random.nextInt(4000) - 2000;
                           int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
-                          player.teleportTo(level, x + 0.5, y + 1, z + 0.5, Set.of(), player.getYRot(), player.getXRot(), false);
-                          player.sendSystemMessage(Component.literal("§bتم نقلك إلى: " + x + ", " + y + ", " + z));
+                          startTeleport(player, level, x + 0.5, y + 1, z + 0.5, player.getYRot(), player.getXRot(), "§bتم نقلك إلى: " + x + ", " + y + ", " + z);
                           return 1;
                       }));
 
@@ -114,21 +161,3 @@ jobs:
                           }
                           ServerPlayer sender = target.serverLevel().getServer().getPlayerList().getPlayer(senderUUID);
                           if (sender != null) {
-                              sender.teleportTo(target.serverLevel(), target.getX(), target.getY(), target.getZ(), Set.of(), target.getYRot(), target.getXRot(), false);
-                              sender.sendSystemMessage(Component.literal("§aتم قبول طلبك!"));
-                              target.sendSystemMessage(Component.literal("§aتم نقل اللاعب إليك."));
-                          }
-                          return 1;
-                      }));
-                  });
-              }
-          }
-          EOF
-          chmod +x gradlew
-          ./gradlew build
-          mkdir -p ../output
-          cp build/libs/*[0-9].jar ../output/MyCommands.jar
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MyCommands-Mod
-          path: output/MyCommands.jar
