@@ -48,13 +48,13 @@ jobs:
                       this.yRot = yRot;
                       this.xRot = xRot;
                       this.successMsg = successMsg;
-                      this.ticksLeft = 100; // 5 ثوانٍ (20 تيك × 5)
+                      this.ticksLeft = 100;
                   }
               }
 
               private static void startTeleport(ServerPlayer player, ServerLevel level, double x, double y, double z, float yRot, float xRot, String successMsg) {
                   pendingTeleports.put(player.getUUID(), new PendingTeleport(level, x, y, z, yRot, xRot, successMsg));
-                  player.displayClientMessage(Component.literal("§aسيتم نقلك خلال 5 ثوانٍ..."), true);
+                  player.displayClientMessage(Component.literal("§aTeleporting in 5 seconds..."), true);
               }
 
               @Override
@@ -71,12 +71,12 @@ jobs:
                           PendingTeleport tp = entry.getValue();
                           if (tp.ticksLeft > 0 && tp.ticksLeft % 20 == 0) {
                               int seconds = tp.ticksLeft / 20;
-                              player.displayClientMessage(Component.literal("§aالانتقال خلال: §l" + seconds + " ثوانٍ"), true);
+                              player.displayClientMessage(Component.literal("§aTeleporting in: §l" + seconds + "s"), true);
                           }
                           tp.ticksLeft--;
                           if (tp.ticksLeft <= 0) {
                               player.teleportTo(tp.level, tp.x, tp.y, tp.z, Set.of(), tp.yRot, tp.xRot, false);
-                              player.displayClientMessage(Component.literal("§a✔ تم النقل بنجاح!"), true);
+                              player.displayClientMessage(Component.literal("§aTeleported!"), true);
                               player.sendSystemMessage(Component.literal(tp.successMsg));
                               it.remove();
                           }
@@ -89,7 +89,7 @@ jobs:
                               ServerPlayer player = context.getSource().getPlayerOrException();
                               String homeName = StringArgumentType.getString(context, "name").toLowerCase();
                               playerHomes.computeIfAbsent(player.getUUID(), k -> new HashMap<>()).put(homeName, player.blockPosition());
-                              player.sendSystemMessage(Component.literal("§aتم حفظ البيت: §e" + homeName));
+                              player.sendSystemMessage(Component.literal("§aHome saved: §e" + homeName));
                               return 1;
                           })));
 
@@ -99,11 +99,11 @@ jobs:
                               String homeName = StringArgumentType.getString(context, "name").toLowerCase();
                               Map<String, BlockPos> homes = playerHomes.get(player.getUUID());
                               if (homes == null || !homes.containsKey(homeName)) {
-                                  player.sendSystemMessage(Component.literal("§cلا يوجد بيت بهذا الاسم!"));
+                                  player.sendSystemMessage(Component.literal("§cHome not found!"));
                                   return 0;
                               }
                               BlockPos pos = homes.get(homeName);
-                              startTeleport(player, player.serverLevel(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, player.getYRot(), player.getXRot(), "§aتم نقلك إلى: §e" + homeName);
+                              startTeleport(player, player.serverLevel(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, player.getYRot(), player.getXRot(), "§aTeleported to home: §e" + homeName);
                               return 1;
                           })));
 
@@ -111,10 +111,10 @@ jobs:
                           ServerPlayer player = context.getSource().getPlayerOrException();
                           Map<String, BlockPos> homes = playerHomes.get(player.getUUID());
                           if (homes == null || homes.isEmpty()) {
-                              player.sendSystemMessage(Component.literal("§cليس لديك بيوت محفوظة."));
+                              player.sendSystemMessage(Component.literal("§cYou have no saved homes."));
                               return 0;
                           }
-                          player.sendSystemMessage(Component.literal("§bبيوتك: §e" + String.join(", ", homes.keySet())));
+                          player.sendSystemMessage(Component.literal("§bYour homes: §e" + String.join(", ", homes.keySet())));
                           return 1;
                       }));
 
@@ -124,10 +124,10 @@ jobs:
                               String homeName = StringArgumentType.getString(context, "name").toLowerCase();
                               Map<String, BlockPos> homes = playerHomes.get(player.getUUID());
                               if (homes != null && homes.remove(homeName) != null) {
-                                  player.sendSystemMessage(Component.literal("§aتم حذف: §e" + homeName));
+                                  player.sendSystemMessage(Component.literal("§aDeleted home: §e" + homeName));
                                   return 1;
                               }
-                              player.sendSystemMessage(Component.literal("§cلم يتم العثور على البيت."));
+                              player.sendSystemMessage(Component.literal("§cHome not found."));
                               return 0;
                           })));
 
@@ -138,7 +138,7 @@ jobs:
                           int x = random.nextInt(4000) - 2000;
                           int z = random.nextInt(4000) - 2000;
                           int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
-                          startTeleport(player, level, x + 0.5, y + 1, z + 0.5, player.getYRot(), player.getXRot(), "§bتم نقلك إلى: " + x + ", " + y + ", " + z);
+                          startTeleport(player, level, x + 0.5, y + 1, z + 0.5, player.getYRot(), player.getXRot(), "§bRandomly teleported to: " + x + ", " + y + ", " + z);
                           return 1;
                       }));
 
@@ -147,8 +147,8 @@ jobs:
                               ServerPlayer sender = context.getSource().getPlayerOrException();
                               ServerPlayer target = EntityArgument.getPlayer(context, "target");
                               tpaRequests.put(target.getUUID(), sender.getUUID());
-                              sender.sendSystemMessage(Component.literal("§eتم إرسال طلب انتقال إلى " + target.getName().getString()));
-                              target.sendSystemMessage(Component.literal("§eاللاعب " + sender.getName().getString() + " يريد الانتقال إليك. اكتب /tpaccept"));
+                              sender.sendSystemMessage(Component.literal("§eTeleport request sent to " + target.getName().getString()));
+                              target.sendSystemMessage(Component.literal("§e" + sender.getName().getString() + " wants to teleport to you. Type /tpaccept"));
                               return 1;
                           })));
 
@@ -156,7 +156,7 @@ jobs:
                           ServerPlayer target = context.getSource().getPlayerOrException();
                           UUID senderUUID = tpaRequests.remove(target.getUUID());
                           if (senderUUID == null) {
-                              target.sendSystemMessage(Component.literal("§cلا يوجد طلبات حالياً."));
+                              target.sendSystemMessage(Component.literal("§cNo pending requests."));
                               return 0;
                           }
                           ServerPlayer sender = target.serverLevel().getServer().getPlayerList().getPlayer(senderUUID);
