@@ -1,0 +1,134 @@
+name: Build MyCommands Mod
+on: [workflow_dispatch, push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+      - name: Generate and Build Mod
+        run: |
+          curl -sL https://github.com -o mod.zip || curl -sL https://github.com -o mod.zip
+          unzip -q mod.zip
+          cd fabric-example-mod-*
+          cat << 'EOF' > src/main/java/com/example/ExampleMod.java
+          package com.example;
+
+          import com.mojang.brigadier.arguments.StringArgumentType;
+          import net.fabricmc.api.ModInitializer;
+          import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+          import net.minecraft.commands.Commands;
+          import net.minecraft.commands.arguments.EntityArgument;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.server.level.ServerLevel;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.level.levelgen.Heightmap;
+          import java.util.*;
+
+          public class ExampleMod implements ModInitializer {
+              private static final Map<UUID, Map<String, BlockPos>> playerHomes = new HashMap<>();
+              private static final Map<UUID, UUID> tpaRequests = new HashMap<>();
+
+              @Override
+              public void onInitialize() {
+                  CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+                      dispatcher.register(Commands.literal("sethome")
+                          .then(Commands.argument("name", StringArgumentType.word()).executes(context -> {
+                              ServerPlayer player = context.getSource().getPlayerOrException();
+                              String homeName = StringArgumentType.getString(context, "name").toLowerCase();
+                              playerHomes.computeIfAbsent(player.getUUID(), k -> new HashMap<>()).put(homeName, player.blockPosition());
+                              player.sendSystemMessage(Component.literal("§aتم حفظ البيت: §e" + homeName));
+                              return 1;
+                          })));
+
+                      dispatcher.register(Commands.literal("home")
+                          .then(Commands.argument("name", StringArgumentType.word()).executes(context -> {
+                              ServerPlayer player = context.getSource().getPlayerOrException();
+                              String homeName = StringArgumentType.getString(context, "name").toLowerCase();
+                              Map<String, BlockPos> homes = playerHomes.get(player.getUUID());
+                              if (homes == null || !homes.containsKey(homeName)) {
+                                  player.sendSystemMessage(Component.literal("§cلا يوجد بيت بهذا الاسم!"));
+                                  return 0;
+                              }
+                              BlockPos pos = homes.get(homeName);
+                              player.teleportTo(player.serverLevel(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, Set.of(), player.getYRot(), player.getXRot(), false);
+                              player.sendSystemMessage(Component.literal("§aتم نقلك إلى: §e" + homeName));
+                              return 1;
+                          })));
+
+                      dispatcher.register(Commands.literal("homes").executes(context -> {
+                          ServerPlayer player = context.getSource().getPlayerOrException();
+                          Map<String, BlockPos> homes = playerHomes.get(player.getUUID());
+                          if (homes == null || homes.isEmpty()) {
+                              player.sendSystemMessage(Component.literal("§cليس لديك بيوت محفوظة."));
+                              return 0;
+                          }
+                          player.sendSystemMessage(Component.literal("§bبيوتك: §e" + String.join(", ", homes.keySet())));
+                          return 1;
+                      }));
+
+                      dispatcher.register(Commands.literal("delhome")
+                          .then(Commands.argument("name", StringArgumentType.word()).executes(context -> {
+                              ServerPlayer player = context.getSource().getPlayerOrException();
+                              String homeName = StringArgumentType.getString(context, "name").toLowerCase();
+                              Map<String, BlockPos> homes = playerHomes.get(player.getUUID());
+                              if (homes != null && homes.remove(homeName) != null) {
+                                  player.sendSystemMessage(Component.literal("§aتم حذف: §e" + homeName));
+                                  return 1;
+                              }
+                              player.sendSystemMessage(Component.literal("§cلم يتم العثور على البيت."));
+                              return 0;
+                          })));
+
+                      dispatcher.register(Commands.literal("rtp").executes(context -> {
+                          ServerPlayer player = context.getSource().getPlayerOrException();
+                          ServerLevel level = player.serverLevel();
+                          Random random = new Random();
+                          int x = random.nextInt(4000) - 2000;
+                          int z = random.nextInt(4000) - 2000;
+                          int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                          player.teleportTo(level, x + 0.5, y + 1, z + 0.5, Set.of(), player.getYRot(), player.getXRot(), false);
+                          player.sendSystemMessage(Component.literal("§bتم نقلك إلى: " + x + ", " + y + ", " + z));
+                          return 1;
+                      }));
+
+                      dispatcher.register(Commands.literal("tpa")
+                          .then(Commands.argument("target", EntityArgument.player()).executes(context -> {
+                              ServerPlayer sender = context.getSource().getPlayerOrException();
+                              ServerPlayer target = EntityArgument.getPlayer(context, "target");
+                              tpaRequests.put(target.getUUID(), sender.getUUID());
+                              sender.sendSystemMessage(Component.literal("§eتم إرسال طلب انتقال إلى " + target.getName().getString()));
+                              target.sendSystemMessage(Component.literal("§eاللاعب " + sender.getName().getString() + " يريد الانتقال إليك. اكتب /tpaccept"));
+                              return 1;
+                          })));
+
+                      dispatcher.register(Commands.literal("tpaccept").executes(context -> {
+                          ServerPlayer target = context.getSource().getPlayerOrException();
+                          UUID senderUUID = tpaRequests.remove(target.getUUID());
+                          if (senderUUID == null) {
+                              target.sendSystemMessage(Component.literal("§cلا يوجد طلبات حالياً."));
+                              return 0;
+                          }
+                          ServerPlayer sender = target.serverLevel().getServer().getPlayerList().getPlayer(senderUUID);
+                          if (sender != null) {
+                              sender.teleportTo(target.serverLevel(), target.getX(), target.getY(), target.getZ(), Set.of(), target.getYRot(), target.getXRot(), false);
+                              sender.sendSystemMessage(Component.literal("§aتم قبول طلبك!"));
+                              target.sendSystemMessage(Component.literal("§aتم نقل اللاعب إليك."));
+                          }
+                          return 1;
+                      }));
+                  });
+              }
+          }
+          EOF
+          chmod +x gradlew
+          ./gradlew build
+          mkdir -p ../output
+          cp build/libs/*[0-9].jar ../output/MyCommands.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyCommands-Mod
+          path: output/MyCommands.jar
